@@ -43,8 +43,21 @@ function job_setup()
 end
 
 
+-- Slots disabled while Vagary mode is active. GearSwap keeps slots disabled across job changes and reloads,
+-- so track whether this file locked them and unlock on mode off, gs c reset all, or user_unload (not on zone change).
+local VAGARY_SLOTS = {'range','ammo','head','neck','left_ear','right_ear','body','hands','left_ring','right_ring','back','waist','legs','feet'}
+local vagary_locked = false
+
+local function release_vagary_lock()
+    if not vagary_locked then return end
+    enable(unpack(VAGARY_SLOTS))
+    vagary_locked = false
+end
+
+
 function user_unload()
     send_command('unbind ~f7')
+    release_vagary_lock()
 end
 
 
@@ -71,6 +84,7 @@ function job_post_precast(spell, action, spellMap, eventArgs)
     if is_black and is_nuke and sets.precast.FC.Black then
         -- If the support job's trait FC still reaches the 80% cap, wear the same ears and rings as during Immanence (the Subtle Blow ones)
         local surplus = sets.precast.FC.BlackSurplus and fc_gear_value
+            and type(fc_gear_value.BlackSurplus) == 'number'
             and (fc_gear_value.BlackSurplus + sub_job_fast_cast() >= 80)
         equip(surplus and sets.precast.FC.BlackSurplus or sets.precast.FC.Black)
     end
@@ -106,9 +120,12 @@ function job_post_midcast(spell, action, spellMap, eventArgs)
     end 
 
     -- ★ While Immanence is active, do not swap the obi (get_hachirin); always wear
-    --   sets.buff['Immanence'] (Arbatel gear etc.) with top priority
+    --   sets.buff['Immanence'] (Arbatel gear etc.) with top priority.
+    --   Skip Impact and Cure/Curaga spells (same exclusion as the loop above so Cure sets are not overwritten)
     if is_immanence then
-        if sets.buff['Immanence'] then
+        local skip_immanence_set = spell.name == 'Impact' or spell.skill == 'Healing Magic'
+            or spellMap == 'Cure' or spellMap == 'Curaga'
+        if sets.buff['Immanence'] and not skip_immanence_set then
             equip(sets.buff['Immanence'])
         end
     else
@@ -130,11 +147,31 @@ function job_post_midcast(spell, action, spellMap, eventArgs)
 end
 
 
+local function apply_selected_weapons(base_set)
+    if user_customize_IdleMelee_set then return base_set end
+    local weapons = {}
+    if state.MainWeapons and gear and gear[state.MainWeapons.value] then
+        weapons.main = gear[state.MainWeapons.value]
+    end
+    if state.SubWeapons and gear and gear[state.SubWeapons.value] then
+        weapons.sub = gear[state.SubWeapons.value]
+    end
+    if next(weapons) then
+        return set_combine(base_set, weapons)
+    end
+    return base_set
+end
+
 function job_customize_idle_set(idleSet)
+    idleSet = apply_selected_weapons(idleSet)
     if state.Buff['Sublimation: Activated'] then
         idleSet = set_combine(idleSet, sets.buff['Sublimation'])
     end
     return idleSet
+end
+
+function job_customize_melee_set(meleeSet)
+    return apply_selected_weapons(meleeSet)
 end
 
 
@@ -144,11 +181,19 @@ function job_state_change(stateField, newValue, oldValue)
     if stateField == 'Vagary' then
         if newValue then
             equip(sets.precast.FC)
-            disable('range','ammo','head','neck','left_ear','right_ear','body','hands','left_ring','right_ring','back','waist','legs','feet')
+            disable(unpack(VAGARY_SLOTS))
+            vagary_locked = true
         else
-            enable('range','ammo','head','neck','left_ear','right_ear','body','hands','left_ring','right_ring','back','waist','legs','feet')
-            if IdleMelee then IdleMelee() end   -- IdleMelee also comes from user-globals.lua
+            release_vagary_lock()
+            if IdleMelee then
+                IdleMelee()
+            else
+                handle_equipping_gear(player.status)
+            end
         end
+    elseif stateField == 'Reset All' then
+        state.VagaryMode:reset()
+        release_vagary_lock()
     end
 end
 
@@ -187,6 +232,7 @@ function custom_self_command(cmdParams, eventArgs)
         else
             send_command('gs c set MainWeapons Musa; wait 0.1; gs c set SubWeapons Khonsu; wait 0.1; input /lockstyleset '.. (lockstyleset or '100'))
         end
+        if eventArgs then eventArgs.handled = true end
 
     elseif cmdParams[1] == 'sc' then -- [Scholar] Immanence skillchain announcements
         if cmdParams[2] == 'start' then
@@ -196,7 +242,14 @@ function custom_self_command(cmdParams, eventArgs)
         else
             windower.add_to_chat(123, 'Invalid argument: ' .. table.concat(cmdParams, ' '))
         end
+        if eventArgs then eventArgs.handled = true end
     end
+end
+
+-- Run standalone self-commands even when user-globals.lua is not installed, without double-firing when it is
+function job_self_command(cmdParams, eventArgs)
+    if eventArgs and eventArgs.handled then return end
+    custom_self_command(cmdParams, eventArgs)
 end
 
 

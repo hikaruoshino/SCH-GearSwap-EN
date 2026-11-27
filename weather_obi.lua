@@ -101,6 +101,7 @@ end
 -- Returns the waist item with the larger effect: an elemental obi (weather, day) or Orpheus's Sash (distance).
 -- If they are equal it picks the obi, whose effect does not change when the target moves. nil if neither helps (keep the set's waist)
 function get_elemental_waist(spell)
+    if not spell then return nil end
     local obi_bonus = get_obi_bonus(spell.element)
     if not obi_bonus then return nil end   -- it has no element
     local orpheus_bonus = get_orpheus_bonus(spell.target and spell.target.distance)
